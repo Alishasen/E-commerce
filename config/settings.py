@@ -11,8 +11,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
-
 from decouple import config
+from django.contrib.messages import constants as message_constants
 
 ESEWA_PRODUCT_CODE = config(
     "ESEWA_PRODUCT_CODE"
@@ -88,6 +88,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 "cart.context_processors.cart_count",
                 "accounts.context_processors.user_role",
+                "products.context_processors.categories",
             ],
         },
     },
@@ -140,18 +141,21 @@ TIME_ZONE = 'Asia/Kathmandu'
 USE_I18N = True
 
 USE_TZ = True
-
-
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
-
-# Default primary key field type
-# https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
-
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+# Django message levels -> Bootstrap alert classes.
+# Bootstrap has no "alert-error" (it is "alert-danger"), so ERROR must
+# be mapped. DEBUG is mapped too so it still renders if the message
+# level is ever lowered.
+MESSAGE_TAGS = {
+    message_constants.DEBUG: "secondary",
+    message_constants.ERROR: "danger",
+}

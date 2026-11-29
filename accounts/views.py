@@ -2,7 +2,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User, Group
 from django.shortcuts import redirect, render
-
+from django.contrib import messages
 from products.models import Order
 
 from .forms import RegisterForm
@@ -30,6 +30,11 @@ def register_view(request):
             user.groups.add(customer_group)
 
             login(request, user)
+
+            messages.success(
+                request,
+                f"Welcome to KHOJ, {user.username}!",
+            )
 
             return redirect(
                "products:storefront_product_list"
@@ -86,6 +91,11 @@ def login_view(request):
                     "products:admin_dashboard"
                 )
 
+            messages.success(
+                request,
+                f"Welcome back, {user.username}.",
+            )
+
             return redirect(
                 "products:storefront_product_list"
             )
@@ -107,6 +117,11 @@ def login_view(request):
 def logout_view(request):
 
     logout(request)
+
+    messages.info(
+        request,
+        "You have been logged out.",
+    )
 
     return redirect(
         "products:storefront_product_list"

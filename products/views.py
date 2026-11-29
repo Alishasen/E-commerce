@@ -1,11 +1,12 @@
 from django.shortcuts import redirect, render,get_object_or_404
 from .decorators import admin_required
 from .forms import ProductForm, ReviewForm
-from .models import Product, ProductImage, Banner, Category, Review, Order
+from .models import Product, ProductImage, Banner, Review, Order
 from wishlist.models import Wishlist
 from django.db.models import Avg, Count, Sum
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
+from django.contrib import messages
 
 # Products at or below this stock level show up in the
 # dashboard's "Low Stock Products" section.
@@ -195,11 +196,7 @@ def product_image_delete(request, pk):
     
 @admin_required
 def product_delete(request, pk):
-    # "Delete" deactivates instead of removing the row. Products
-    # that have ever been ordered are protected from real deletion
-    # (OrderItem.product is on_delete=PROTECT), so a hard delete
-    # would crash once a product has any order history. Deactivating
-    # hides it from the storefront while keeping past orders intact.
+
     product = get_object_or_404(
         Product,
         pk=pk,
@@ -265,9 +262,6 @@ def storefront_product_list(request):
         is_active=True
     ).order_by("order")
 
-    categories = Category.objects.all().order_by("name")
-
-
     # =========================
     # SEARCH
     # =========================
@@ -312,7 +306,6 @@ def storefront_product_list(request):
         {
             "products": products,
             "trending_products": trending_products,
-            "categories": categories,
             "query": query,
             "banners": banners,
             "wishlist_product_ids": wishlist_product_ids,
@@ -368,6 +361,23 @@ def add_review(request, pk):
 
     if request.method == "POST":
 
+        # One review per customer per product (database constraint).
+        # Checking first avoids a server error on a repeat review.
+        if Review.objects.filter(
+            product=product,
+            user=request.user,
+        ).exists():
+
+            messages.info(
+                request,
+                "You have already reviewed this product.",
+            )
+
+            return redirect(
+                "products:storefront_product_detail",
+                pk=product.pk,
+            )
+
         form = ReviewForm(request.POST)
 
         if form.is_valid():
@@ -376,6 +386,19 @@ def add_review(request, pk):
             review.product = product
             review.user = request.user
             review.save()
+
+            messages.success(
+                request,
+                "Thanks! Your review was posted.",
+            )
+
+        else:
+
+            messages.error(
+                request,
+                "Your review could not be submitted. "
+                "Please check the rating and comment.",
+            )
 
     return redirect(
         "products:storefront_product_detail",

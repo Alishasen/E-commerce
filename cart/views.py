@@ -9,8 +9,8 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.urls import reverse
 from products.models import Product, Order, OrderItem, Payment
-
 from .forms import CheckoutForm
+from django.contrib import messages
 
 
 def cart_count(request):
@@ -23,21 +23,39 @@ def cart_detail(request):
 
     cart = request.session.get("cart", {})
 
-    cart_items = []
+    products = {
+        str(product.pk): product
+        for product in Product.objects.filter(
+            pk__in=cart.keys(),
+            is_active=True,
+        )
+    }
+    unavailable_ids = [
+        product_id for product_id in cart
+        if product_id not in products
+    ]
 
+    if unavailable_ids:
+
+        for product_id in unavailable_ids:
+            cart.pop(product_id, None)
+
+        request.session["cart"] = cart
+        request.session.modified = True
+        messages.warning(
+            request,
+            "Some items in your cart were no longer available "
+            "and were removed.",
+        )
+
+    cart_items = []
     total = 0
 
     for product_id, quantity in cart.items():
 
-        product = get_object_or_404(
-            Product,
-            pk=product_id,
-        )
-
+        product = products[product_id]
         subtotal = product.price * quantity
-
         total += subtotal
-
         cart_items.append({
             "product": product,
             "quantity": quantity,
@@ -68,6 +86,7 @@ def cart_add(request, product_id):
     product = get_object_or_404(
         Product,
         pk=product_id,
+        is_active=True,
     )
 
     try:
@@ -78,10 +97,16 @@ def cart_add(request, product_id):
     if quantity < 1:
         quantity = 1
 
-    if quantity > product.stock:
+    capped = quantity > product.stock
+
+    if capped:
         quantity = product.stock
 
     if product.stock == 0:
+        messages.warning(
+            request,
+            f"{product.name} is out of stock.",
+        )
         return redirect(
             "products:storefront_product_detail",
             pk=product.pk,
@@ -94,6 +119,9 @@ def cart_add(request, product_id):
     if product_id in cart:
 
         new_quantity = cart[product_id] + quantity
+
+        if new_quantity > product.stock:
+            capped = True
 
         cart[product_id] = min(
             new_quantity,
@@ -108,10 +136,18 @@ def cart_add(request, product_id):
 
     request.session.modified = True
 
-    # "Buy Now" reuses this same add-to-cart endpoint (no duplicate
-    # logic) — it just adds the item as usual, then sends the user
-    # straight to checkout with only this product pre-selected,
-    # instead of back to the cart page.
+    if capped:
+        messages.warning(
+            request,
+            f"Only {product.stock} of {product.name} available, "
+            "so the quantity was adjusted.",
+        )
+    elif not request.POST.get("buy_now"):
+        messages.success(
+            request,
+            f"{product.name} added to your cart.",
+        )
+
     if request.POST.get("buy_now"):
 
         return redirect(
@@ -128,10 +164,29 @@ def cart_update(request, product_id):
     if request.method != "POST":
         return redirect("cart:cart_detail")
 
-    product = get_object_or_404(
-        Product,
+    product = Product.objects.filter(
         pk=product_id,
-    )
+        is_active=True,
+    ).first()
+
+    # Deleted or deactivated product: drop it from the cart
+    # instead of showing a 404 page.
+    if product is None:
+
+        cart = request.session.get("cart", {})
+
+        cart.pop(str(product_id), None)
+
+        request.session["cart"] = cart
+        request.session.modified = True
+
+        messages.warning(
+            request,
+            "An item in your cart is no longer available "
+            "and was removed.",
+        )
+
+        return redirect("cart:cart_detail")
 
     # Get quantity submitted from cart
     try:
@@ -144,7 +199,9 @@ def cart_update(request, product_id):
         quantity = 1
 
     # Maximum quantity is available stock
-    if quantity > product.stock:
+    capped = quantity > product.stock
+
+    if capped:
         quantity = product.stock
 
     # If product is out of stock,
@@ -157,6 +214,12 @@ def cart_update(request, product_id):
 
         request.session["cart"] = cart
         request.session.modified = True
+
+        messages.warning(
+            request,
+            f"{product.name} is out of stock and was "
+            "removed from your cart.",
+        )
 
         return redirect("cart:cart_detail")
 
@@ -173,6 +236,13 @@ def cart_update(request, product_id):
         request.session["cart"] = cart
         request.session.modified = True
 
+        if capped:
+            messages.warning(
+                request,
+                f"Only {product.stock} of {product.name} available, "
+                "so the quantity was adjusted.",
+            )
+
     return redirect("cart:cart_detail")
 
 
@@ -183,12 +253,17 @@ def cart_remove(request, product_id):
 
     cart = request.session.get("cart", {})
 
-    cart.pop(str(product_id), None)
+    # Only say "removed" if the item was really in the cart.
+    if cart.pop(str(product_id), None) is not None:
+        messages.success(
+            request,
+            "Item removed from your cart.",
+        )
 
     request.session["cart"] = cart
     request.session.modified = True
 
-    return redirect("cart:cart_detail")
+    return redirect("cart:cart_detail") 
 
 
 @login_required(login_url="accounts:login")
@@ -199,16 +274,6 @@ def checkout(request):
     # Cart is empty
     if not cart:
         return redirect("cart:cart_detail")
-
-    # -------------------------
-    # WHICH ITEMS ARE BEING CHECKED OUT
-    # -------------------------
-    # The cart page's checkboxes send the chosen product ids as
-    # "selected_products" — as query params on the first GET (from
-    # "Proceed to Checkout" or "Buy Now"), then carried through as
-    # hidden fields on the checkout form's POST. If none were sent
-    # at all (e.g. an old bookmark straight to /cart/checkout/),
-    # fall back to the whole cart, same as before this feature.
 
     if request.method == "POST":
         raw_selected = request.POST.getlist("selected_products")
@@ -225,6 +290,13 @@ def checkout(request):
 
     # Nothing valid was selected (e.g. a stale/tampered selection)
     if not selected_ids:
+
+        messages.info(
+            request,
+            "The items you selected are no longer in your cart. "
+            "Please select them again.",
+        )
+
         return redirect("cart:cart_detail")
 
     cart_items = []
@@ -234,13 +306,32 @@ def checkout(request):
 
         quantity = cart[product_id]
 
-        product = get_object_or_404(
-            Product,
+        product = Product.objects.filter(
             pk=product_id,
-        )
+            is_active=True,
+        ).first()
+
+        if product is None:
+            cart.pop(product_id, None)
+            request.session["cart"] = cart
+            request.session.modified = True
+
+            messages.warning(request,
+                "An item in your cart is no longer available "
+                "and was removed.",
+            )
+
+            return redirect("cart:cart_detail")
 
         # Check stock
         if product.stock < quantity:
+            messages.error(
+                request,
+                f"Not enough stock for {product.name} "
+                f"(only {product.stock} available). "
+                "Please update your cart.",
+            )
+
             return redirect("cart:cart_detail")
 
         subtotal = product.price * quantity
@@ -292,11 +383,6 @@ def checkout(request):
                 # -------------------------
                 # CASH ON DELIVERY
                 # -------------------------
-                # No gateway to wait for, so the COD order is
-                # finalized right away: stock is reserved and
-                # the cart cleared. The payment itself stays
-                # "pending" until cash is collected on delivery.
-
                 if payment_method == "cod":
 
                     Payment.objects.create(
@@ -310,14 +396,16 @@ def checkout(request):
                     for item in cart_items:
 
                         product = item["product"]
-
-                        # Re-check stock inside the transaction
-                        # in case it changed since the cart page
-                        # was loaded.
                         if product.stock < item["quantity"]:
                             transaction.set_rollback(True)
-                            return redirect("cart:cart_detail")
 
+                            messages.error(
+                                request,
+                                "Stock changed while placing your "
+                                "order. Please review your cart.",
+                            )
+
+                            return redirect("cart:cart_detail")
                         product.stock -= item["quantity"]
 
                         product.save(
@@ -341,11 +429,7 @@ def checkout(request):
                 # -------------------------
                 # ESEWA
                 # -------------------------
-                # Stock, cart, and order status are only
-                # finalized after eSewa verifies the payment
-                # (see esewa_success). Go straight to eSewa —
-                # no intermediate KHOJ payment-choice page.
-
+                
                 Payment.objects.create(
                     order=order,
                     payment_method="esewa",
@@ -431,8 +515,14 @@ def esewa_payment(request, order_id):
     print("Processing eSewa payment for order:", payment.order.id, "with payment ID:", payment.id)
 
     if payment.status == "success":
+
+        messages.info(
+            request,
+            "This order has already been paid.",
+        )
+
         return redirect(
-            "cart:payment",
+            "cart:payment_success",
             order_id=order.id,
         )
 
@@ -729,9 +819,6 @@ def payment_success(request, order_id):
 @login_required(login_url="accounts:login")
 def order_detail(request, order_id):
 
-    # get_object_or_404 with user=request.user means a user can
-    # only ever open their own orders — anyone else's order_id
-    # just 404s instead of leaking data.
     order = get_object_or_404(
         Order,
         pk=order_id,

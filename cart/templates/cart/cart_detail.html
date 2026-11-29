@@ -159,14 +159,9 @@
 </style>
 
 {% endblock %}
-
-
-
 {% block content %}
 
 <main class="container py-5 cart-page">
-
-
     <!-- =========================
          HEADER
     ========================= -->
@@ -194,9 +189,6 @@
         </a>
 
     </div>
-
-
-
     {% if cart_items %}
 
 
@@ -315,6 +307,7 @@
                                 <form
                                     method="POST"
                                     action="{% url 'cart:cart_update' item.product.pk %}"
+                                    novalidate
                                 >
 
                                     {% csrf_token %}
@@ -352,6 +345,14 @@
 
                                     </div>
 
+                                    <div class="form-text">
+                                        {% if item.product.stock > 0 %}
+                                            Max {{ item.product.stock }} available
+                                        {% else %}
+                                            Out of stock
+                                        {% endif %}
+                                    </div>
+
                                     <button
                                         type="submit"
                                         class="btn btn-sm btn-outline-secondary mt-2"
@@ -362,9 +363,6 @@
                                 </form>
 
                             </div>
-
-
-
                             <!-- SUBTOTAL -->
 
                             <div class="col-6 col-md-2">

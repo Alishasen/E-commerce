@@ -3,6 +3,7 @@ from django.shortcuts import redirect, render
 from .forms import ContactForm
 
 
+
 def about(request):
 
     return render(
@@ -52,6 +53,7 @@ def support(request):
         request,
         "pages/support.html",
     )
+
 
 
 def faqs(request):

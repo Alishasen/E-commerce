@@ -1,6 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
-
+from django.contrib import messages
 from products.models import Product
 from .models import Wishlist
 
@@ -13,10 +13,21 @@ def add_to_wishlist(request, pk):
         pk=pk,
     )
 
-    Wishlist.objects.get_or_create(
+    _, created = Wishlist.objects.get_or_create(
         user=request.user,
         product=product,
     )
+
+    if created:
+        messages.success(
+            request,
+            "Added to your wishlist.",
+        )
+    else:
+        messages.info(
+            request,
+            "This item is already in your wishlist.",
+        )
 
     return redirect(
         "products:storefront_product_detail",
@@ -32,10 +43,16 @@ def remove_from_wishlist(request, pk):
         pk=pk,
     )
 
-    Wishlist.objects.filter(
+    deleted_count, _ = Wishlist.objects.filter(
         user=request.user,
         product=product,
     ).delete()
+
+    if deleted_count:
+        messages.success(
+            request,
+            "Removed from your wishlist.",
+        )
 
     return redirect(
         "products:storefront_product_detail",
